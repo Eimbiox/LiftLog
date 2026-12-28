@@ -1,0 +1,94 @@
+name: CI
+
+on:
+  push:
+    branches: [dev]
+  pull_request:
+    branches: [main]
+  schedule:
+    # Varje måndag 00:00 UTC (= 01:00 svensk vintertid, 02:00 sommartid)
+    - cron: "0 0 * * 1"
+  workflow_dispatch: # gör att du kan starta den manuellt från Actions-fliken
+
+permissions:
+  contents: read
+
+jobs:
+  secrets:
+    name: Secret scan
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # hela historiken, så att gamla commits också skannas
+
+      - uses: gitleaks/gitleaks-action@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  packages:
+    name: Vulnerable packages
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+
+      - name: Restore
+        run: dotnet restore LiftLog.slnx
+
+      - name: Check for vulnerable packages
+        run: |
+          dotnet list LiftLog.slnx package --vulnerable --include-transitive | tee packages.txt
+          if grep -q "has the following vulnerable packages" packages.txt; then
+            echo "::error::Vulnerable NuGet packages found"
+            exit 1
+          fi
+
+  tests:
+    name: Build and test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+
+      - name: Restore
+        run: dotnet restore LiftLog.slnx
+
+      - name: Build
+        run: dotnet build LiftLog.slnx --no-restore --configuration Release
+
+      - name: Unit tests
+        run: >
+          dotnet test Tests/UnitTests --no-build --configuration Release --verbosity normal
+          --collect:"XPlat Code Coverage" --results-directory coverage
+
+      - name: Integration tests
+        run: >
+          dotnet test Tests/IntegrationTests --no-build --configuration Release --verbosity normal
+          --collect:"XPlat Code Coverage" --results-directory coverage
+
+      # Slår ihop täckningen från båda testprojekten till en rapport
+      - name: Coverage report
+        if: hashFiles('coverage/**/coverage.cobertura.xml') != ''
+        uses: danielpalme/ReportGenerator-GitHub-Action@v5
+        with:
+          reports: coverage/**/coverage.cobertura.xml
+          targetdir: coveragereport
+          reporttypes: HtmlInline;MarkdownSummaryGithub
+
+      - name: Coverage summary
+        if: hashFiles('coveragereport/SummaryGithub.md') != ''
+        run: cat coveragereport/SummaryGithub.md >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload coverage report
+        if: hashFiles('coveragereport/index.html') != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: coverage-report
+          path: coveragereport

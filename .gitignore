@@ -483,3 +483,7 @@ $RECYCLE.BIN/
 
 # Personal notes for Claude
 /Claude.md
+
+# Coverage output
+coverage/
+coveragereport/

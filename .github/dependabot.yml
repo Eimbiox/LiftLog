@@ -1,0 +1,34 @@
+version: 2
+
+updates:
+  - package-ecosystem: nuget
+    directory: "/"
+    schedule:
+      interval: weekly
+      day: monday
+      time: "00:00"
+      timezone: Europe/Stockholm
+    open-pull-requests-limit: 5
+    groups:
+      # Samlar test-paketen i en PR i stället för en PR per paket
+      test-packages:
+        patterns:
+          - "xunit*"
+          - "NSubstitute*"
+          - "coverlet*"
+          - "Microsoft.NET.Test.Sdk"
+    ignore:
+      # Pomelo (MySQL) stöder bara EF Core 9 -> nyare EF-majors går sönder
+      - dependency-name: "Microsoft.EntityFrameworkCore*"
+        update-types: ["version-update:semver-major"]
+      # Nya ASP.NET Core-majors kräver ny .NET-version (vi kör .NET 10)
+      - dependency-name: "Microsoft.AspNetCore*"
+        update-types: ["version-update:semver-major"]
+
+  - package-ecosystem: github-actions
+    directory: "/"
+    schedule:
+      interval: weekly
+      day: monday
+      time: "00:00"
+      timezone: Europe/Stockholm
