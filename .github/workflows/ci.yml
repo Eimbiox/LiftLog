@@ -8,14 +8,15 @@ on:
   schedule:
     # Varje måndag 00:00 UTC (= 01:00 svensk vintertid, 02:00 sommartid)
     - cron: "0 0 * * 1"
-  workflow_dispatch: # gör att du kan starta den manuellt från Actions-fliken
+  workflow_dispatch: 
 
 permissions:
   contents: read
 
+# Kedjan: secrets -> packages -> unit-tests -> integration-tests -> codeql
 jobs:
   secrets:
-    name: Secret scan
+    name: 1. Secret scan
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -27,7 +28,8 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
   packages:
-    name: Vulnerable packages
+    name: 2. Vulnerable packages
+    needs: secrets
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -47,8 +49,9 @@ jobs:
             exit 1
           fi
 
-  tests:
-    name: Build and test
+  unit-tests:
+    name: 3. Unit tests
+    needs: packages
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -57,21 +60,47 @@ jobs:
         with:
           dotnet-version: 10.0.x
 
-      - name: Restore
-        run: dotnet restore LiftLog.slnx
-
       - name: Build
-        run: dotnet build LiftLog.slnx --no-restore --configuration Release
+        run: dotnet build LiftLog.slnx --configuration Release
 
-      - name: Unit tests
+      - name: Run unit tests
         run: >
           dotnet test Tests/UnitTests --no-build --configuration Release --verbosity normal
-          --collect:"XPlat Code Coverage" --results-directory coverage
+          --collect:"XPlat Code Coverage" --results-directory coverage/unit
 
-      - name: Integration tests
+      # Sparas så att integration-tests-jobbet kan slå ihop täckningen
+      - name: Upload unit test coverage
+        if: hashFiles('coverage/unit/**/coverage.cobertura.xml') != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: unit-coverage
+          path: coverage/unit
+
+  integration-tests:
+    name: 4. Integration tests
+    needs: unit-tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+
+      - name: Build
+        run: dotnet build LiftLog.slnx --configuration Release
+
+      - name: Run integration tests
         run: >
           dotnet test Tests/IntegrationTests --no-build --configuration Release --verbosity normal
-          --collect:"XPlat Code Coverage" --results-directory coverage
+          --collect:"XPlat Code Coverage" --results-directory coverage/integration
+
+      - name: Download unit test coverage
+        continue-on-error: true # finns inte förrän det finns unit-tester
+        uses: actions/download-artifact@v4
+        with:
+          name: unit-coverage
+          path: coverage/unit
 
       # Slår ihop täckningen från båda testprojekten till en rapport
       - name: Coverage report
@@ -92,3 +121,22 @@ jobs:
         with:
           name: coverage-report
           path: coveragereport
+
+  codeql:
+    name: 5. CodeQL
+    needs: integration-tests
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      security-events: write # behövs för att ladda upp resultaten till Security-fliken
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: github/codeql-action/init@v3
+        with:
+          languages: csharp
+          build-mode: none # analyserar källkoden direkt, utan att bygga
+
+      - uses: github/codeql-action/analyze@v3
+        with:
+          category: "/language:csharp"
